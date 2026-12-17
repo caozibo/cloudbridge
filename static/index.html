@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CloudBridge · 网盘滑动窗口转存</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #38bdf8;
+      --primary-hover: #0ea5e9;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 28px 20px 60px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 24px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 16px;
+    }
+    header h1 { margin: 0; font-size: 22px; }
+    header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 840px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .card h2 { margin: 0 0 14px; font-size: 16px; }
+    label {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin: 10px 0 4px;
+    }
+    input, select, textarea {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+      font-size: 13px;
+    }
+    .row { display: flex; gap: 10px; align-items: center; }
+    .row > * { flex: 1; }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+      font-size: 13px;
+    }
+    .checkbox-row input { width: auto; }
+    .actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 16px;
+    }
+    button {
+      padding: 9px 16px;
+      border-radius: 8px;
+      border: none;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .btn-primary { background: var(--primary); color: #0f172a; }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-secondary { background: #334155; color: var(--text); }
+    .btn-danger { background: var(--danger); color: white; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: #334155;
+    }
+    .badge.completed, .badge.purged { background: rgba(34,197,94,0.2); color: #4ade80; }
+    .badge.running, .badge.transferring, .badge.saved_to_source { background: rgba(56,189,248,0.2); color: #38bdf8; }
+    .badge.failed { background: rgba(239,68,68,0.2); color: #f87171; }
+    .badge.skipped { background: rgba(245,158,11,0.2); color: #fbbf24; }
+    .alert {
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      margin-top: 10px;
+    }
+    .alert.warn { background: rgba(245,158,11,0.15); border: 1px solid rgba(245,158,11,0.4); color: #fcd34d; }
+    .alert.err { background: rgba(239,68,68,0.15); border: 1px solid rgba(239,68,68,0.4); color: #fca5a5; }
+    .progress-bar {
+      width: 100%;
+      height: 8px;
+      background: #0f172a;
+      border-radius: 999px;
+      overflow: hidden;
+      margin: 8px 0;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--primary);
+      transition: width 0.25s ease;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      margin-top: 10px;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 500; }
+    .task-item {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 10px;
+      cursor: pointer;
+    }
+    .task-item.active { border-color: var(--primary); }
+    .muted { color: var(--muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <h1>CloudBridge · 网盘滑动窗口转存控制台</h1>
+      <p>前置容量预检 → 贪心分批转存 → 流式直传 Google Drive → 彻底清理回收站释放配额</p>
+    </div>
+    <span class="badge">Python + FastAPI</span>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <h2>1. 新建转存任务</h2>
+      <div class="row">
+        <div>
+          <label>源网盘</label>
+          <select id="source_provider" onchange="toggleAuthFields()">
+            <option value="mock">Mock 演示网盘 (剩 4 GiB，转存 8.85 GiB)</option>
+            <option value="baidu">百度网盘 (需 Cookie)</option>
+            <option value="quark">夸克网盘 (需 Cookie)</option>
+          </select>
+        </div>
+        <div>
+          <label>目标云盘</label>
+          <select id="target_provider" onchange="toggleAuthFields()">
+            <option value="mock_gdrive">Mock Google Drive</option>
+            <option value="gdrive">Google Drive (OAuth2)</option>
+          </select>
+        </div>
+      </div>
+
+      <label>分享链接 (Mock 模式输入含 "oversized" 可测试单文件超限拦截)</label>
+      <input id="share_url" value="https://pan.baidu.com/s/demo-course-pack" />
+
+      <div class="row">
+        <div>
+          <label>提取码（可选）</label>
+          <input id="share_password" placeholder="如 abcd" />
+        </div>
+        <div>
+          <label>任务名称（可选）</label>
+          <input id="task_name" placeholder="课程资料转存" />
+        </div>
+      </div>
+
+      <div id="cookie_box" style="display:none">
+        <label>源网盘 Cookie (BDUSS / Quark Cookie)</label>
+        <textarea id="source_cookie" rows="2" placeholder="粘贴网盘 Cookie"></textarea>
+      </div>
+
+      <div id="gdrive_box" style="display:none">
+        <div class="row" style="margin-top:10px">
+          <div>
+            <span class="muted">OAuth 状态：</span>
+            <span id="gdrive_auth_badge" class="badge">检查中</span>
+          </div>
+          <button class="btn-secondary" style="flex:0 0 auto" onclick="startGdriveOAuth()">一键授权 Google Drive</button>
+        </div>
+        <label>1) Google Cloud client_secrets.json（首次配置粘贴保存即可）</label>
+        <div class="row">
+          <textarea id="client_secrets_json" rows="2" placeholder='{"installed": {"client_id": "...", ...}}'></textarea>
+          <button class="btn-secondary" style="flex:0 0 auto" onclick="saveClientSecrets()">保存凭证</button>
+        </div>
+        <label>2) 或手动粘贴 token.json（已授权则留空自动读取）</label>
+        <textarea id="gdrive_token_json" rows="2" placeholder='{"token": "...", "refresh_token": "...", ...}'></textarea>
+      </div>
+
+      <label>HTTP 代理（国内访问 Google Drive 建议填写，如 http://127.0.0.1:7890）</label>
+      <div class="row">
+        <input id="proxy_url" placeholder="http://127.0.0.1:7890" />
+        <button class="btn-secondary" style="flex:0 0 auto" onclick="saveProxy()">应用代理</button>
+      </div>
+
+      <div class="checkbox-row">
+        <input type="checkbox" id="skip_oversized" checked />
+        <span>自动跳过超过源网盘安全剩余空间的单文件</span>
+      </div>
+
+      <div class="actions">
+        <button class="btn-secondary" onclick="runPreflight()">容量预检与分批预览</button>
+        <button class="btn-primary" id="start_btn" onclick="startTask()">开始滑动窗口转存</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>2. 预检报告与分批计划</h2>
+      <div id="preflight_result" class="muted">点击左侧「容量预检与分批预览」查看源网盘/Google Drive 配额及自动分批方案。</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>3. 任务列表</h2>
+      <div id="task_list" class="muted">暂无任务</div>
+    </div>
+
+    <div class="card">
+      <h2>4. 实时执行详情</h2>
+      <div id="task_detail" class="muted">选择一个任务查看每个文件的流式传输与配额释放状态。</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  let selectedTaskId = null;
+
+  function fmtBytes(bytes) {
+    if (!bytes) return '0 B';
+    const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+    let i = 0, val = bytes;
+    while (val >= 1024 && i < units.length - 1) { val /= 1024; i++; }
+    return `${val.toFixed(2)} ${units[i]}`;
+  }
+
+  function toggleAuthFields() {
+    const src = document.getElementById('source_provider').value;
+    const tgt = document.getElementById('target_provider').value;
+    document.getElementById('cookie_box').style.display = src === 'mock' ? 'none' : 'block';
+    document.getElementById('gdrive_box').style.display = tgt === 'mock_gdrive' ? 'none' : 'block';
+  }
+
+  function buildPayload() {
+    return {
+      source_provider: document.getElementById('source_provider').value,
+      target_provider: document.getElementById('target_provider').value,
+      share_url: document.getElementById('share_url').value.trim(),
+      share_password: document.getElementById('share_password').value.trim() || null,
+      name: document.getElementById('task_name').value.trim() || null,
+      source_cookie: document.getElementById('source_cookie').value.trim() || null,
+      gdrive_token_json: document.getElementById('gdrive_token_json').value.trim() || null,
+      proxy_url: document.getElementById('proxy_url').value.trim() || null,
+      skip_oversized: document.getElementById('skip_oversized').checked
+    };
+  }
+
+  async function refreshGdriveStatus() {
+    const res = await fetch('/api/gdrive/status');
+    const st = await res.json();
+    if (st.proxy_url && !document.getElementById('proxy_url').value) {
+      document.getElementById('proxy_url').value = st.proxy_url;
+    }
+    const badge = document.getElementById('gdrive_auth_badge');
+    if (st.has_token) {
+      badge.textContent = '已授权 (token.json)';
+      badge.className = 'badge completed';
+    } else if (st.has_client_secrets) {
+      badge.textContent = '已配置凭证，待授权';
+      badge.className = 'badge skipped';
+    } else {
+      badge.textContent = '未配置 client_secrets';
+      badge.className = 'badge';
+    }
+  }
+
+  async function saveProxy() {
+    const proxy_url = document.getElementById('proxy_url').value.trim() || null;
+    await fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ proxy_url })
+    });
+    alert('代理设置已更新');
+  }
+
+  async function saveClientSecrets() {
+    const client_secrets_json = document.getElementById('client_secrets_json').value.trim();
+    const res = await fetch('/api/gdrive/client-secrets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_secrets_json })
+    });
+    const data = await res.json();
+    if (!res.ok) { alert(data.detail || '保存失败'); return; }
+    await refreshGdriveStatus();
+    alert('client_secrets.json 已保存，现在可以点击「一键授权 Google Drive」');
+  }
+
+  async function startGdriveOAuth() {
+    const res = await fetch('/api/gdrive/auth/url');
+    const data = await res.json();
+    if (!res.ok) { alert(data.detail || '获取授权链接失败'); return; }
+    window.open(data.auth_url, 'gdrive_oauth', 'width=600,height=700');
+  }
+
+  window.addEventListener('message', (e) => {
+    if (e.data === 'gdrive-authed') refreshGdriveStatus();
+  });
+
+  async function runPreflight() {
+    const box = document.getElementById('preflight_result');
+    box.innerHTML = '正在检查源网盘与 Google Drive 容量...';
+    const res = await fetch('/api/preflight', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(buildPayload())
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      box.innerHTML = `<div class="alert err">${data.detail || '预检失败'}</div>`;
+      return;
+    }
+
+    let html = `
+      <div class="row" style="margin-bottom:10px">
+        <div>
+          <div class="muted">源网盘剩余 / 总量</div>
+          <strong>${fmtBytes(data.source_quota.total_bytes - data.source_quota.used_bytes)}</strong> / ${fmtBytes(data.source_quota.total_bytes)}
+        </div>
+        <div>
+          <div class="muted">Google Drive 剩余</div>
+          <strong>${fmtBytes(data.target_quota.total_bytes - data.target_quota.used_bytes)}</strong>
+        </div>
+      </div>
+      <div class="muted">共 ${data.total_files} 个文件 (${fmtBytes(data.total_size_bytes)})，可转存 ${data.transferable_count} 个 (${fmtBytes(data.transferable_bytes)})，规划为 <strong>${data.batches.length} 个滑动批次</strong>：</div>
+    `;
+    data.warnings.forEach(w => { html += `<div class="alert warn">${w}</div>`; });
+    data.errors.forEach(e => { html += `<div class="alert err">${e}</div>`; });
+
+    if (data.batches.length) {
+      html += '<table><thead><tr><th>批次</th><th>文件数</th><th>批次大小</th></tr></thead><tbody>';
+      data.batches.forEach(b => {
+        html += `<tr><td>Batch #${b.batch_index + 1}</td><td>${b.items.map(i => i.name).join(', ')}</td><td>${fmtBytes(b.total_bytes)}</td></tr>`;
+      });
+      html += '</tbody></table>';
+    }
+    box.innerHTML = html;
+  }
+
+  async function startTask() {
+    const btn = document.getElementById('start_btn');
+    const oldText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '正在创建任务（解析目录中）...';
+    try {
+      const res = await fetch('/api/tasks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildPayload())
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.detail || '创建任务失败');
+        return;
+      }
+      selectedTaskId = data.id;
+      await refreshTasks();
+    } catch (err) {
+      alert('请求失败，请检查 uvicorn 终端日志: ' + err);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = oldText;
+    }
+  }
+
+  async function cancelTask(id) {
+    await fetch(`/api/tasks/${id}/cancel`, { method: 'POST' });
+    await refreshTasks();
+  }
+
+  async function refreshTasks() {
+    const res = await fetch('/api/tasks');
+    const tasks = await res.json();
+    const listEl = document.getElementById('task_list');
+    if (!tasks.length) {
+      listEl.innerHTML = '<div class="muted">暂无任务</div>';
+      return;
+    }
+    if (!selectedTaskId) selectedTaskId = tasks[0].id;
+
+    listEl.innerHTML = tasks.map(t => {
+      const pct = t.total_bytes ? Math.round((t.transferred_bytes / t.total_bytes) * 100) : 0;
+      return `
+        <div class="task-item ${t.id === selectedTaskId ? 'active' : ''}" onclick="selectedTaskId='${t.id}'; refreshDetail();">
+          <div class="row">
+            <strong>${t.name}</strong>
+            <span class="badge ${t.status}" style="flex:0 0 auto">${t.status}</span>
+          </div>
+          <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+          <div class="muted">${t.completed_files}/${t.total_files} 文件 · ${fmtBytes(t.transferred_bytes)} / ${fmtBytes(t.total_bytes)} (${pct}%)</div>
+        </div>
+      `;
+    }).join('');
+
+    await refreshDetail();
+  }
+
+  async function refreshDetail() {
+    if (!selectedTaskId) return;
+    const res = await fetch(`/api/tasks/${selectedTaskId}`);
+    if (!res.ok) return;
+    const t = await res.json();
+    const el = document.getElementById('task_detail');
+    let html = `
+      <div class="row" style="margin-bottom:8px">
+        <div><strong>${t.name}</strong> <span class="badge ${t.status}">${t.status}</span></div>
+        ${t.status === 'running' ? `<button class="btn-danger" style="flex:0 0 auto" onclick="cancelTask('${t.id}')">取消任务</button>` : ''}
+      </div>
+      ${t.error_message ? `<div class="alert err">${t.error_message}</div>` : ''}
+      <table>
+        <thead><tr><th>批次</th><th>文件名</th><th>大小</th><th>状态</th></tr></thead>
+        <tbody>
+          ${t.items.map(i => `
+            <tr>
+              <td>${i.batch_index >= 0 ? `#${i.batch_index + 1}` : '-'}</td>
+              <td>${i.name}</td>
+              <td>${fmtBytes(i.size)}</td>
+              <td><span class="badge ${i.status}">${i.status}</span></td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+    el.innerHTML = html;
+  }
+
+  setInterval(refreshTasks, 1000);
+  refreshTasks();
+  refreshGdriveStatus();
+</script>
+</body>
+</html>
